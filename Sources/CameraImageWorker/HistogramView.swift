@@ -36,11 +36,12 @@ struct HistogramData: Equatable, Sendable {
                 blue[min(bins - 1, Int(pixel[2]) * bins / 256)] += 1
             }
         }
-        let maximum = max(1, red.max() ?? 1, green.max() ?? 1, blue.max() ?? 1)
+        // 완전히 검거나 흰 픽셀이 몰린 양 끝 칸이 나머지 분포를 납작하게 누르지 않도록 제외합니다.
+        let maximum = max(1, [red, green, blue].compactMap { $0.dropFirst().dropLast().max() }.max() ?? 1)
         return HistogramData(
-            red: red.map { $0 / maximum },
-            green: green.map { $0 / maximum },
-            blue: blue.map { $0 / maximum }
+            red: red.map { min(1, $0 / maximum) },
+            green: green.map { min(1, $0 / maximum) },
+            blue: blue.map { min(1, $0 / maximum) }
         )
     }
 }

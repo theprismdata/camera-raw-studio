@@ -5,7 +5,7 @@ struct CameraImageWorkerApp: App {
     var body: some Scene {
         WindowGroup("Camera RAW Studio") {
             ContentView()
-                .frame(minWidth: 920, minHeight: 640)
+                .frame(minWidth: 1080, minHeight: 640)
         }
     }
 }

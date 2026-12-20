@@ -4,6 +4,8 @@ enum EditApplicationMode: String, CaseIterable, Identifiable, Codable, Sendable 
     case allFiles
     case individual
 
+    static let defaultMode = Self.individual
+
     var id: Self { self }
 
     var title: String {
@@ -148,35 +150,39 @@ enum CropAspect: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 struct DevelopSettings: Hashable, Codable, Sendable {
-    let exposure: Double
-    let contrast: Double
-    let saturation: Double
-    let highlights: Double
-    let shadows: Double
-    let whites: Double
-    let blacks: Double
-    let vignetteAmount: Double
-    let vignetteMidpoint: Double
-    let vignetteFeather: Double
-    let grainAmount: Double
-    let grainSize: Double
-    let grainRoughness: Double
-    let perspectiveVertical: Double
-    let perspectiveHorizontal: Double
-    let whiteBalanceTemperatureShift: Double
-    let whiteBalanceTint: Double
-    let aiDenoiseStrength: AIDenoiseStrength
-    let shakeCorrectionStrength: ShakeCorrectionStrength
-    let faceRestorationStrength: FaceRestorationStrength
-    let faceRegion: NormalizedRegion?
-    let rotationDegrees: Double
-    let cropAspect: CropAspect
-    let cropCustomRatio: Double
-    let cropZoom: Double
-    let cropOffsetX: Double
-    let cropOffsetY: Double
-    let jpegQuality: Double
-    let lens: LensProfile
+    var exposure: Double
+    var contrast: Double
+    var saturation: Double
+    var highlights: Double
+    var shadows: Double
+    var whites: Double
+    var blacks: Double
+    var vignetteAmount: Double
+    var vignetteMidpoint: Double
+    var vignetteFeather: Double
+    var grainAmount: Double
+    var grainSize: Double
+    var grainRoughness: Double
+    var perspectiveVertical: Double
+    var perspectiveHorizontal: Double
+    var whiteBalanceTemperatureShift: Double
+    var whiteBalanceTint: Double
+    var aiDenoiseStrength: AIDenoiseStrength
+    var shakeCorrectionStrength: ShakeCorrectionStrength
+    var faceRestorationStrength: FaceRestorationStrength
+    var faceRegion: NormalizedRegion?
+    var rotationDegrees: Double
+    var cropAspect: CropAspect
+    var cropCustomRatio: Double
+    var cropZoom: Double
+    var cropOffsetX: Double
+    var cropOffsetY: Double
+    var jpegQuality: Double
+    var lens: LensProfile
+    var vibrance = 0.0
+    var colorMixer = ColorMixer()
+    var pointColors: [PointColor] = []
+    var colorGrading = ColorGrading()
 
     static let defaultSettings = DevelopSettings(
         exposure: 0,
@@ -240,6 +246,10 @@ struct DevelopSettings: Hashable, Codable, Sendable {
         case cropOffsetY
         case jpegQuality
         case lens
+        case vibrance
+        case colorMixer
+        case pointColors
+        case colorGrading
     }
 
     init(
@@ -341,6 +351,10 @@ struct DevelopSettings: Hashable, Codable, Sendable {
         cropOffsetY = try container.decodeIfPresent(Double.self, forKey: .cropOffsetY) ?? 0
         jpegQuality = try container.decode(Double.self, forKey: .jpegQuality)
         lens = try container.decode(LensProfile.self, forKey: .lens)
+        vibrance = try container.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        colorMixer = try container.decodeIfPresent(ColorMixer.self, forKey: .colorMixer) ?? ColorMixer()
+        pointColors = try container.decodeIfPresent([PointColor].self, forKey: .pointColors) ?? []
+        colorGrading = try container.decodeIfPresent(ColorGrading.self, forKey: .colorGrading) ?? ColorGrading()
     }
 }
 

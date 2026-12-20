@@ -28,11 +28,13 @@ actor RawProcessor {
     ])
     private let denoiser = RestormerDenoiser()
     private let faceRestorer = FaceRestorer()
+    /// 슬라이더를 움직일 때마다 색상표를 다시 만들지 않도록 마지막 결과를 보관합니다.
+    private var cachedColorCube: (transform: ColorTransform, data: Data)?
 
     func develop(source: URL, destinationFolder: URL, settings: DevelopSettings) throws -> URL {
         try writeDeveloped(
             source: source,
-            destinationURL: Self.outputURL(for: source, in: destinationFolder),
+            destinationURL: Self.availableOutputURL(for: source, in: destinationFolder),
             settings: settings
         )
     }
@@ -60,12 +62,7 @@ actor RawProcessor {
             to: denoised,
             strength: settings.shakeCorrectionStrength
         )
-        let enhanced = faceRestorer.restore(
-            stabilized,
-            strength: settings.faceRestorationStrength,
-            manualRegion: settings.faceRegion,
-            context: context
-        )
+        let enhanced = try restoreFacesAfterCrop(in: stabilized, source: source, settings: settings)
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let options: [CIImageRepresentationOption: Any] = [
@@ -83,6 +80,30 @@ actor RawProcessor {
             throw RawProcessorError.jpegEncodingFailed(source)
         }
         return destinationURL
+    }
+
+    /// 얼굴 영역은 크롭 전 사진을 기준으로 저장되므로 잘린 사진의 좌표로 바꿔 적용합니다.
+    private func restoreFacesAfterCrop(
+        in image: CIImage,
+        source: URL,
+        settings: DevelopSettings
+    ) throws -> CIImage {
+        guard settings.faceRestorationStrength != .off else { return image }
+        var manualRegion: NormalizedRegion?
+        if let region = settings.faceRegion {
+            guard let extent = sourceImage(source: source, settings: settings)?.extent else {
+                throw RawProcessorError.unreadableImage(source)
+            }
+            manualRegion = Self.region(region, afterCropping: Self.cropRect(in: extent, settings: settings), from: extent)
+            // 지정한 얼굴이 크롭으로 잘려 나갔으면 보정할 대상이 없습니다.
+            guard manualRegion != nil else { return image }
+        }
+        return faceRestorer.restore(
+            image,
+            strength: settings.faceRestorationStrength,
+            manualRegion: manualRegion,
+            context: context
+        )
     }
 
     func previewJPEGData(source: URL, settings: DevelopSettings, maxDimension: CGFloat = 1_600) throws -> Data {
@@ -120,6 +141,23 @@ actor RawProcessor {
         return data
     }
 
+    /// AI에게 보낼 축소본. 크롭으로 잘라 낸 부분과 위치 같은 촬영 정보는 포함하지 않습니다.
+    func analysisJPEGData(source: URL, settings: DevelopSettings, maxDimension: CGFloat = 1_024) throws -> Data {
+        let image = try developedImage(source: source, settings: settings)
+        let scale = min(1, maxDimension / max(image.extent.width, image.extent.height))
+        let scaled = image
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .settingProperties([:])
+        guard let data = context.jpegRepresentation(
+            of: scaled,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.85]
+        ) else {
+            throw RawProcessorError.previewEncodingFailed(source)
+        }
+        return data
+    }
+
     func originalPreviewJPEGData(source: URL, maxDimension: CGFloat = 1_600) throws -> Data {
         guard let image = sourceImage(source: source, settings: .defaultSettings) else {
             throw RawProcessorError.unreadableImage(source)
@@ -145,6 +183,13 @@ actor RawProcessor {
         destinationFolder
             .appendingPathComponent(source.deletingPathExtension().lastPathComponent)
             .appendingPathExtension("jpg")
+    }
+
+    /// 같은 이름의 파일(원본 JPEG 포함)이 이미 있으면 덮어쓰지 않고 `_edit` 이름을 사용합니다.
+    static func availableOutputURL(for source: URL, in destinationFolder: URL) -> URL {
+        let preferred = outputURL(for: source, in: destinationFolder)
+        guard FileManager.default.fileExists(atPath: preferred.path) else { return preferred }
+        return availableEditedOutputURL(for: source, in: destinationFolder)
     }
 
     static func availableEditedOutputURL(for source: URL, in destinationFolder: URL) -> URL {
@@ -175,7 +220,7 @@ actor RawProcessor {
             throw RawProcessorError.unreadableImage(source)
         }
 
-        image = applyLensCorrection(to: image, strength: settings.lens.distortionCorrection)
+        image = Self.applyLensCorrection(to: image, strength: settings.lens.distortionCorrection)
         image = applyStraightening(to: image, degrees: settings.rotationDegrees)
         image = applyPerspective(to: image, settings: settings)
         if applyingCrop {
@@ -189,13 +234,28 @@ actor RawProcessor {
             )
         }
         image = applyTone(to: image, settings: settings)
-        image = applyVignette(to: image, settings: settings)
+        image = applyColorTransform(to: image, settings: settings)
+        if applyingCrop {
+            image = applyVignette(to: image, settings: settings)
+        } else {
+            // 저장본과 똑같이 크롭 영역을 기준으로 비네팅을 그립니다.
+            let crop = Self.cropRect(in: image.extent, settings: settings)
+            // 축소할 때 경계에 원본 픽셀이 비치지 않도록 가장자리를 조금 늘려 덮습니다.
+            let margin = max(crop.width, crop.height) * 0.005
+            image = applyVignette(to: image.cropped(to: crop), settings: settings)
+                .clampedToExtent()
+                .cropped(to: crop.insetBy(dx: -margin, dy: -margin).intersection(image.extent))
+                .composited(over: image)
+        }
         return applyGrain(to: image, settings: settings)
     }
 
     private func sourceImage(source: URL, settings: DevelopSettings) -> CIImage? {
         guard PhotoDiscovery.isRaw(source) else {
-            return CIImage(contentsOf: source, options: [.applyOrientationProperty: true])
+            guard let image = CIImage(contentsOf: source, options: [.applyOrientationProperty: true]) else {
+                return nil
+            }
+            return Self.applyWhiteBalance(to: image, settings: settings)
         }
 
         guard let rawFilter = CIRAWFilter(imageURL: source) else { return nil }
@@ -208,6 +268,79 @@ actor RawProcessor {
         return rawFilter.outputImage?.oriented(rawFilter.orientation)
     }
 
+    /// RAW가 아닌 사진은 이미 현상된 색을 기준(6500K)으로 상대적으로 조절합니다.
+    static func applyWhiteBalance(to image: CIImage, settings: DevelopSettings) -> CIImage {
+        guard abs(settings.whiteBalanceTemperatureShift) >= 1 || abs(settings.whiteBalanceTint) >= 0.01 else {
+            return image
+        }
+        let filter = CIFilter.temperatureAndTint()
+        filter.inputImage = image
+        filter.neutral = CIVector(
+            x: 6_500 + settings.whiteBalanceTemperatureShift,
+            y: settings.whiteBalanceTint
+        )
+        filter.targetNeutral = CIVector(x: 6_500, y: 0)
+        return (filter.outputImage ?? image).cropped(to: image.extent)
+    }
+
+    private func applyColorTransform(to image: CIImage, settings: DevelopSettings) -> CIImage {
+        let transform = ColorTransform(
+            mixer: settings.colorMixer,
+            pointColors: settings.pointColors,
+            grading: settings.colorGrading
+        )
+        guard !transform.isNeutral else { return image }
+        let data: Data
+        if let cachedColorCube, cachedColorCube.transform == transform {
+            data = cachedColorCube.data
+        } else {
+            data = transform.cubeData()
+            cachedColorCube = (transform, data)
+        }
+        let filter = CIFilter.colorCubeWithColorSpace()
+        filter.inputImage = image
+        filter.cubeDimension = Float(ColorTransform.cubeDimension)
+        filter.cubeData = data
+        filter.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return (filter.outputImage ?? image).cropped(to: image.extent)
+    }
+
+    /// 포인트 색상이 적용되기 직전 단계의 색을 읽습니다. `location`은 크롭 전 사진 기준이며 왼쪽 위가 원점입니다.
+    func sampleColor(source: URL, settings: DevelopSettings, at location: CGPoint) throws -> PointColor {
+        var baseSettings = settings
+        baseSettings.colorMixer = ColorMixer()
+        baseSettings.pointColors = []
+        baseSettings.colorGrading = ColorGrading()
+        baseSettings.vignetteAmount = 0
+        baseSettings.grainAmount = 0
+        let image = try developedImage(source: source, settings: baseSettings, applyingCrop: false)
+        let extent = image.extent
+        let side = max(3, max(extent.width, extent.height) * 0.003)
+        let area = CGRect(
+            x: extent.minX + location.x * extent.width - side / 2,
+            y: extent.minY + (1 - location.y) * extent.height - side / 2,
+            width: side,
+            height: side
+        ).intersection(extent)
+
+        let average = CIFilter.areaAverage()
+        average.inputImage = image
+        average.extent = area
+        guard !area.isEmpty, let output = average.outputImage else {
+            throw RawProcessorError.unreadableImage(source)
+        }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        context.render(
+            output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+        )
+        return PointColor(
+            red: Double(pixel[0]) / 255,
+            green: Double(pixel[1]) / 255,
+            blue: Double(pixel[2]) / 255
+        )
+    }
+
     private func applyTone(to image: CIImage, settings: DevelopSettings) -> CIImage {
         let exposure = CIFilter.exposureAdjust()
         exposure.inputImage = image
@@ -218,8 +351,16 @@ actor RawProcessor {
         controls.contrast = Float(settings.contrast)
         controls.saturation = Float(settings.saturation)
 
+        var colored = controls.outputImage
+        if abs(settings.vibrance) > 0.001 {
+            let vibrance = CIFilter.vibrance()
+            vibrance.inputImage = colored
+            vibrance.amount = Float(settings.vibrance)
+            colored = vibrance.outputImage
+        }
+
         let highlightShadow = CIFilter.highlightShadowAdjust()
-        highlightShadow.inputImage = controls.outputImage
+        highlightShadow.inputImage = colored
         highlightShadow.highlightAmount = Float(min(2, max(0, 1 + settings.highlights)))
         highlightShadow.shadowAmount = Float(min(1, max(-1, settings.shadows)))
 
@@ -263,15 +404,42 @@ actor RawProcessor {
         return (sharpen.outputImage ?? unsharp.outputImage ?? image).cropped(to: image.extent)
     }
 
-    private func applyLensCorrection(to image: CIImage, strength: Double) -> CIImage {
+    static func applyLensCorrection(to image: CIImage, strength: Double) -> CIImage {
         guard abs(strength) > 0.001 else { return image }
 
         let filter = CIFilter.bumpDistortion()
         filter.inputImage = image.clampedToExtent()
         filter.center = CGPoint(x: image.extent.midX, y: image.extent.midY)
-        filter.radius = Float(max(image.extent.width, image.extent.height) * 0.72)
+        filter.radius = Float(max(image.extent.width, image.extent.height) * lensCorrectionRadius)
         filter.scale = Float(-strength)
-        return (filter.outputImage ?? image).cropped(to: image.extent)
+        guard let corrected = filter.outputImage else { return image }
+
+        let scale = lensCorrectionScale(
+            width: image.extent.width,
+            height: image.extent.height,
+            strength: strength
+        )
+        let transform = CGAffineTransform(translationX: image.extent.midX, y: image.extent.midY)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
+        return corrected.transformed(by: transform).cropped(to: image.extent)
+    }
+
+    private static let lensCorrectionRadius = 0.72
+
+    /// 왜곡 보정이 사진 바깥의 픽셀을 끌어와 가장자리에 줄무늬를 만들지 않도록 하는 최소 확대 배율입니다.
+    ///
+    /// `bumpDistortion`은 중심에서 `r`만큼 떨어진 점을 `r × (1 + strength × (1 - smoothstep(r / radius)))`
+    /// 위치에서 가져옵니다. 중심에 가장 가까운 짧은 변의 한가운데가 가장 많이 벗어나므로 그 점을 기준으로 계산합니다.
+    static func lensCorrectionScale(width: CGFloat, height: CGFloat, strength: Double) -> CGFloat {
+        guard strength > 0 else { return 1 }
+        let edge = min(width, height) / 2 / (max(width, height) * lensCorrectionRadius)
+        var scale: CGFloat = 1
+        for _ in 0..<20 {
+            let t = min(1, edge / scale)
+            scale = 1 + CGFloat(strength) * (1 - t * t * (3 - 2 * t))
+        }
+        return scale
     }
 
     private func applyPerspective(to image: CIImage, settings: DevelopSettings) -> CIImage {
@@ -404,6 +572,38 @@ actor RawProcessor {
             width: width,
             height: height
         ).integral
+    }
+
+    static func cropRect(in extent: CGRect, settings: DevelopSettings) -> CGRect {
+        cropRect(
+            in: extent,
+            aspect: settings.cropAspect,
+            customRatio: settings.cropCustomRatio,
+            zoom: settings.cropZoom,
+            offsetX: settings.cropOffsetX,
+            offsetY: settings.cropOffsetY
+        )
+    }
+
+    /// `region`은 왼쪽 위가 원점이고 `crop`과 `extent`는 왼쪽 아래가 원점입니다.
+    static func region(
+        _ region: NormalizedRegion,
+        afterCropping crop: CGRect,
+        from extent: CGRect
+    ) -> NormalizedRegion? {
+        let visible = CGRect(
+            x: extent.minX + region.x * extent.width,
+            y: extent.minY + (1 - region.y - region.height) * extent.height,
+            width: region.width * extent.width,
+            height: region.height * extent.height
+        ).intersection(crop)
+        guard !visible.isEmpty else { return nil }
+        return NormalizedRegion(
+            x: (visible.minX - crop.minX) / crop.width,
+            y: (crop.maxY - visible.maxY) / crop.height,
+            width: visible.width / crop.width,
+            height: visible.height / crop.height
+        )
     }
 
     private static func applyCrop(

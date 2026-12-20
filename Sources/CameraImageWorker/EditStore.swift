@@ -54,3 +54,11 @@ struct AutoSaveRequest: Hashable, Sendable {
     let folder: URL
     let document: SavedEditDocument
 }
+
+extension SavedEditDocument {
+    /// 공통 편집을 실제로 쓴 폴더만 그 방식을 유지합니다.
+    /// 열어 보기만 한 폴더에도 예전 기본값(공통)이 저장되어 있으므로 새 기본값으로 엽니다.
+    var restoredEditMode: EditApplicationMode {
+        editMode == .allFiles && globalSettings == .defaultSettings ? .defaultMode : editMode
+    }
+}
