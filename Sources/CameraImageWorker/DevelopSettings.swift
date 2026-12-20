@@ -180,6 +180,7 @@ struct DevelopSettings: Hashable, Codable, Sendable {
     var jpegQuality: Double
     var lens: LensProfile
     var vibrance = 0.0
+    var cinematicPortrait = false
     var colorMixer = ColorMixer()
     var pointColors: [PointColor] = []
     var colorGrading = ColorGrading()
@@ -247,6 +248,7 @@ struct DevelopSettings: Hashable, Codable, Sendable {
         case jpegQuality
         case lens
         case vibrance
+        case cinematicPortrait
         case colorMixer
         case pointColors
         case colorGrading
@@ -352,6 +354,7 @@ struct DevelopSettings: Hashable, Codable, Sendable {
         jpegQuality = try container.decode(Double.self, forKey: .jpegQuality)
         lens = try container.decode(LensProfile.self, forKey: .lens)
         vibrance = try container.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        cinematicPortrait = try container.decodeIfPresent(Bool.self, forKey: .cinematicPortrait) ?? false
         colorMixer = try container.decodeIfPresent(ColorMixer.self, forKey: .colorMixer) ?? ColorMixer()
         pointColors = try container.decodeIfPresent([PointColor].self, forKey: .pointColors) ?? []
         colorGrading = try container.decodeIfPresent(ColorGrading.self, forKey: .colorGrading) ?? ColorGrading()

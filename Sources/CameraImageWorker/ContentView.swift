@@ -48,6 +48,7 @@ struct ContentView: View {
     @State private var previewImage: NSImage?
     @State private var originalPreviewImage: NSImage?
     @State private var comparison: PhotoComparison?
+    @State private var showsThirds = false
     @State private var loadedReference: ReferencePreviewRequest?
     @State private var isLoadingOriginalPreview = false
     @State private var histogramData = HistogramData.empty
@@ -279,6 +280,7 @@ struct ContentView: View {
                     hasSelection: selectedSource != nil,
                     isCropping: tool == .crop,
                     zoom: previewZoom,
+                    showsThirds: showsThirds,
                     settings: $settings,
                     isSelectingFaceRegion: $isSelectingFaceRegion,
                     isPickingColor: isPickingColor,
@@ -402,6 +404,18 @@ struct ContentView: View {
             .accessibilityLabel(localized("확대"))
             .keyboardShortcut("=")
             .disabled(previewZoom >= 4 || comparison?.isSideBySide == true || tool == .crop)
+            Button { showsThirds.toggle() } label: {
+                Image(systemName: "grid")
+                    .padding(6)
+                    .background(
+                        showsThirds ? StudioTheme.selection : .clear,
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+            }
+            .help(localized("3분할 선"))
+            .accessibilityLabel(localized("3분할 선"))
+            .accessibilityAddTraits(showsThirds ? .isSelected : [])
+            .disabled(previewImage == nil || tool == .crop)
             Button {
                 comparison = comparison == .original ? nil : .original
                 previewZoom = 1

@@ -7,6 +7,7 @@ enum AutomaticFilter: String, CaseIterable, Identifiable {
     case warmFilm
     case night
     case portrait
+    case cinematicPortrait
 
     var id: Self { self }
 
@@ -18,6 +19,7 @@ enum AutomaticFilter: String, CaseIterable, Identifiable {
         case .warmFilm: localized("따뜻한 필름")
         case .night: localized("야간 개선")
         case .portrait: localized("인물 보정")
+        case .cinematicPortrait: "Cinematic Portrait"
         }
     }
 
@@ -29,6 +31,7 @@ enum AutomaticFilter: String, CaseIterable, Identifiable {
         case .warmFilm: localized("따뜻한 색과 필름 입자")
         case .night: localized("어두운 사진과 노이즈 개선")
         case .portrait: localized("피부와 얼굴 디테일 보정")
+        case .cinematicPortrait: localized("따뜻한 피부톤과 차분한 영화 색감")
         }
     }
 
@@ -40,6 +43,7 @@ enum AutomaticFilter: String, CaseIterable, Identifiable {
         case .warmFilm: "film"
         case .night: "moon.stars"
         case .portrait: "person.crop.circle"
+        case .cinematicPortrait: "camera.aperture"
         }
     }
 }
@@ -111,6 +115,13 @@ extension DevelopSettings {
             result.shadows = 0.18
             result.blacks = 0.04
             result.faceRestorationStrength = .medium
+        case .cinematicPortrait:
+            result.cinematicPortrait = true
+            result.contrast = 1.10
+            result.highlights = -0.22
+            result.shadows = 0.08
+            result.blacks = -0.16
+            result.vignetteAmount = 0.10
         }
         return result
     }

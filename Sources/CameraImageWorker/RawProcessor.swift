@@ -234,6 +234,9 @@ actor RawProcessor {
             )
         }
         image = applyTone(to: image, settings: settings)
+        if settings.cinematicPortrait {
+            image = applyCinematicPortrait(to: image)
+        }
         image = applyColorTransform(to: image, settings: settings)
         if applyingCrop {
             image = applyVignette(to: image, settings: settings)
@@ -280,6 +283,47 @@ actor RawProcessor {
             y: settings.whiteBalanceTint
         )
         filter.targetNeutral = CIVector(x: 6_500, y: 0)
+        return (filter.outputImage ?? image).cropped(to: image.extent)
+    }
+
+    private static let cinematicCubeDimension = 32
+    private static let cinematicCubeData: Data = {
+        let side = cinematicCubeDimension
+        var values: [Float] = []
+        values.reserveCapacity(side * side * side * 4)
+        for b in 0..<side {
+            for g in 0..<side {
+                for r in 0..<side {
+                    let red = Float(r) / Float(side - 1)
+                    let green = Float(g) / Float(side - 1)
+                    let blue = Float(b) / Float(side - 1)
+                    let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                    let chroma = max(red, green, blue) - min(red, green, blue)
+                    let hueRatio = (green - blue) / max(chroma, 0.001)
+                    let warmHue = max(0, 1 - abs(hueRatio - 0.42) / 0.55)
+                    let skin = red > green && green >= blue ? warmHue * min(1, chroma * 5) : 0
+                    let saturation = 0.76 + 0.30 * skin
+                    let shadow = max(0, 1 - luminance * 3) * (1 - skin)
+                    let warmth = skin * min(1, luminance * 3) * 0.045
+                    let neutralCool = (1 - skin) * (1 - min(1, chroma * 3)) * luminance * 0.018
+                    let gradedRed = luminance + (red - luminance) * saturation + warmth - neutralCool - shadow * luminance * 0.08
+                    let gradedGreen = luminance + (green - luminance) * saturation + warmth * 0.35
+                    let gradedBlue = luminance + (blue - luminance) * saturation - warmth * 0.65 + neutralCool + shadow * luminance * 0.10
+                    values.append(contentsOf: [gradedRed, gradedGreen, gradedBlue].map { min(1, max(0, $0)) })
+                    values.append(1)
+                }
+            }
+        }
+        return values.withUnsafeBytes { Data($0) }
+    }()
+
+    /// 피부색은 따뜻하게 살리고 나머지 색은 차분하게 낮춥니다.
+    private func applyCinematicPortrait(to image: CIImage) -> CIImage {
+        let filter = CIFilter.colorCubeWithColorSpace()
+        filter.inputImage = image
+        filter.cubeDimension = Float(Self.cinematicCubeDimension)
+        filter.cubeData = Self.cinematicCubeData
+        filter.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         return (filter.outputImage ?? image).cropped(to: image.extent)
     }
 

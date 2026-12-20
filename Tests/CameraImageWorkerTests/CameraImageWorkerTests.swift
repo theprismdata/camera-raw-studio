@@ -136,6 +136,7 @@ func oldSettingsDecodeWithDefaultCrop() throws {
     let settings = try JSONDecoder().decode(DevelopSettings.self, from: Data(json.utf8))
 
     #expect(settings.cropAspect == .original)
+    #expect(!settings.cinematicPortrait)
     #expect(settings.cropCustomRatio == 1)
     #expect(settings.cropZoom == 1)
     #expect(settings.cropOffsetX == 0)
@@ -251,6 +252,38 @@ func filtersAreIdempotentAndKeepComposition() {
         #expect(once.applying(filter) == once)
         #expect(once.cropZoom == 2)
     }
+}
+
+@Test("Cinematic Portrait는 피부색보다 다른 색을 더 차분하게 만들고 저장된다")
+func cinematicPortraitMutesNonSkinColors() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cinematic-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let extent = CGRect(x: 0, y: 0, width: 64, height: 64)
+    var settings = DevelopSettings.defaultSettings
+    settings.cinematicPortrait = true
+    let restored = try JSONDecoder().decode(DevelopSettings.self, from: JSONEncoder().encode(settings))
+    #expect(restored.cinematicPortrait)
+
+    func saturationRatio(_ color: CIColor, name: String) async throws -> Double {
+        let url = folder.appendingPathComponent(name)
+        try CIContext().writeJPEGRepresentation(
+            of: CIImage(color: color).cropped(to: extent), to: url,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!
+        )
+        let processor = RawProcessor()
+        func chroma(_ settings: DevelopSettings) async throws -> Double {
+            let pixel = try await processor.sampleColor(
+                source: url, settings: settings, at: CGPoint(x: 0.5, y: 0.5)
+            )
+            return max(pixel.red, pixel.green, pixel.blue) - min(pixel.red, pixel.green, pixel.blue)
+        }
+        return try await chroma(settings) / chroma(.defaultSettings)
+    }
+    let skin = try await saturationRatio(CIColor(red: 0.8, green: 0.6, blue: 0.48), name: "skin.jpg")
+    let blue = try await saturationRatio(CIColor(red: 0.3, green: 0.45, blue: 0.8), name: "blue.jpg")
+    #expect(skin > 1)
+    #expect(blue < 0.9)
 }
 
 @Test("파일 목록은 형식과 이름으로 걸러진다")

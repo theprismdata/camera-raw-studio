@@ -25,6 +25,7 @@ struct PreviewCanvas: View {
     let hasSelection: Bool
     let isCropping: Bool
     let zoom: Double
+    let showsThirds: Bool
     @Binding var settings: DevelopSettings
     @Binding var isSelectingFaceRegion: Bool
     let isPickingColor: Bool
@@ -98,6 +99,7 @@ struct PreviewCanvas: View {
                 if let image {
                     let layout = layout(for: image.size, in: geometry.size, crop: crop, zoom: 1, pan: .zero)
                     photo(image, layout: layout)
+                    thirdsOverlay(in: layout.visible)
                 } else if isLoadingOriginal {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,6 +126,8 @@ struct PreviewCanvas: View {
                 if isCropping {
                     cropOverlay(in: layout.image, imageSize: image.size)
                         .help(localized("박스 안을 드래그하면 이동하고, 바깥을 드래그하면 새 영역을 지정합니다"))
+                } else {
+                    thirdsOverlay(in: layout.visible)
                 }
                 faceRegionOverlay(in: layout.image)
             }
@@ -195,6 +199,30 @@ struct PreviewCanvas: View {
 
     // MARK: - Overlays
 
+    private func thirdsPath(in rect: CGRect) -> Path {
+        Path { path in
+            for step in 1...2 {
+                let x = rect.minX + rect.width * CGFloat(step) / 3
+                let y = rect.minY + rect.height * CGFloat(step) / 3
+                path.move(to: CGPoint(x: x, y: rect.minY))
+                path.addLine(to: CGPoint(x: x, y: rect.maxY))
+                path.move(to: CGPoint(x: rect.minX, y: y))
+                path.addLine(to: CGPoint(x: rect.maxX, y: y))
+            }
+        }
+    }
+
+    /// 구도 확인용 선. 저장되는 사진에는 들어가지 않습니다.
+    @ViewBuilder
+    private func thirdsOverlay(in rect: CGRect) -> some View {
+        if showsThirds {
+            thirdsPath(in: rect)
+                .stroke(.white.opacity(0.85), lineWidth: 1)
+                .shadow(color: .black.opacity(0.75), radius: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
     private func cropOverlay(in imageRect: CGRect, imageSize: CGSize) -> some View {
         let bounds = CGRect(origin: .zero, size: imageRect.size)
         let selection = cropDraftRect ?? displayedCropRect(settings, in: bounds, imageSize: imageSize)
@@ -205,18 +233,8 @@ struct PreviewCanvas: View {
             }
             .fill(.black.opacity(0.55), style: FillStyle(eoFill: true))
 
-            Path { path in
-                for step in 1...2 {
-                    let fraction = CGFloat(step) / 3
-                    let x = selection.minX + selection.width * fraction
-                    let y = selection.minY + selection.height * fraction
-                    path.move(to: CGPoint(x: x, y: selection.minY))
-                    path.addLine(to: CGPoint(x: x, y: selection.maxY))
-                    path.move(to: CGPoint(x: selection.minX, y: y))
-                    path.addLine(to: CGPoint(x: selection.maxX, y: y))
-                }
-            }
-            .stroke(.white.opacity(0.35), lineWidth: 1)
+            thirdsPath(in: selection)
+                .stroke(.white.opacity(0.35), lineWidth: 1)
 
             Path(selection)
                 .stroke(.white, lineWidth: 2)

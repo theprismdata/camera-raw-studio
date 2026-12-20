@@ -220,7 +220,10 @@ struct EditPanel<AIContent: View>: View {
         PanelSection(
             localized("효과"),
             isActive: abs(settings.vignetteAmount) > 0.001 || settings.grainAmount > 0.001
+                || settings.cinematicPortrait
         ) {
+            Toggle("Cinematic Portrait", isOn: $settings.cinematicPortrait)
+                .help(localized("따뜻한 피부톤과 차분한 영화 색감"))
             PanelGroupLabel(title: localized("비네팅"))
             signed("양", $settings.vignetteAmount)
             unsigned("중심점", $settings.vignetteMidpoint, defaultValue: 0.5)
